@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kcal Watch</string>
+    <string name="widget_description">Allenamento di oggi, calorie spese, mangiate e rimaste</string>
+    <string name="talk">Detta a Claude cosa hai mangiato</string>
+    <string name="diary">Apri il diario di oggi</string>
+    <string name="refresh">Aggiorna i dati</string>
+</resources>

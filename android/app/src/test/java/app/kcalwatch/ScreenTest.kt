@@ -96,6 +96,18 @@ class ScreenTest {
         assertTrue("Incolla la risposta" in text)
     }
 
+    @Test fun `the question can be copied by hand and is not taken for its answer`() {
+        val question = ClaudeApp.question("una mela")
+        store().question = question
+        val activity = Robolectric.buildActivity(DictationActivity::class.java).setup().windowFocusChanged(true).get()
+        find(activity, "Copia la richiesta")!!.performClick()
+        val copied = app.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text
+        assertEquals(ClaudeApp.prompt(question), copied.toString())
+        find(activity, "Incolla la risposta")!!.performClick()
+        assertEquals(question, store().question)
+        assertTrue(store().food(question.day).none { it.name == "una mela" })
+    }
+
     @Test fun `the copied answer is saved once, on the day of the meal`() {
         val yesterday = LocalDate.now().minusDays(1)
         val question = ClaudeApp.question("una mela", yesterday.atTime(23, 58))

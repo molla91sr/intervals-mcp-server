@@ -197,15 +197,17 @@ class SettingsActivity : ComponentActivity() {
     // --- Claude ---
 
     private fun claude(): LinearLayout = kit.glass().apply {
-        addView(kit.title("3. Claude"))
+        addView(kit.title("3. Claude (facoltativo)"))
         addView(
             kit.hint(
-                "Su platform.claude.com crea una chiave API. Si paga a consumo, separatamente " +
-                    "dall'abbonamento Claude. A Claude va solo il testo che detti.",
+                "Senza chiave non devi fare nulla: il pasto dettato si apre nella tua app Claude, lo " +
+                    "invii, copi la risposta e torni qui. Con una chiave API di platform.claude.com " +
+                    "fa tutto da solo, ma si paga a consumo. A Claude va solo il testo che detti.",
             ),
         )
-        val key = secretField("Chiave API di Claude", store.claudeKey != null)
-        val status = kit.hint(if (store.claudeKey != null) "Chiave salvata." else "Nessuna chiave.")
+        val key = secretField(CLAUDE_KEY, store.claudeKey != null)
+        val withoutKey = "Nessuna chiave: si usa l'app Claude."
+        val status = kit.hint(if (store.claudeKey != null) "Chiave salvata." else withoutKey)
         addView(key)
         addView(kit.button("Salva") {
             val value = key.text.toString().trim()
@@ -217,6 +219,12 @@ class SettingsActivity : ComponentActivity() {
                 key.hint = SAVED
                 status.text = "Chiave salvata. Prova il tasto Detta pasto."
             }
+        })
+        addView(kit.button("Rimuovi la chiave") {
+            store.claudeKey = null
+            key.setText("")
+            key.hint = CLAUDE_KEY
+            status.text = withoutKey
         })
         addView(status)
     }
@@ -356,6 +364,7 @@ class SettingsActivity : ComponentActivity() {
     }
 
     private companion object {
+        const val CLAUDE_KEY = "Chiave API di Claude"
         const val SAVED = "Salvata (incolla per cambiarla)"
         fun plain(value: Double?) = value?.let { if (it % 1.0 == 0.0) "${it.toInt()}" else "$it" }.orEmpty()
         val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("d/M/yyyy")

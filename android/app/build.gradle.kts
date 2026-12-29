@@ -12,8 +12,8 @@ android {
         applicationId = "app.kcalwatch"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     // An update installs over the old version only if the same key has signed both. The key stays

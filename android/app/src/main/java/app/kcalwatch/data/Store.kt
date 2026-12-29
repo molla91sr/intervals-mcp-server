@@ -9,6 +9,7 @@ import app.kcalwatch.core.DaySnapshot
 import app.kcalwatch.core.DayView
 import app.kcalwatch.core.EnergyRules
 import app.kcalwatch.core.FoodEntry
+import app.kcalwatch.food.OpenQuestion
 import java.time.LocalDate
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
@@ -58,6 +59,11 @@ class Store(context: Context, private val box: SecretBox = KeystoreSecretBox()) 
     var snapshot: DaySnapshot?
         get() = read("snapshot", DaySnapshot.serializer())
         set(value) = write("snapshot", value, DaySnapshot.serializer())
+
+    /** Open while the Claude app has a dictation whose answer has not come back yet. */
+    var question: OpenQuestion?
+        get() = read("question", OpenQuestion.serializer())
+        set(value) = write("question", value, OpenQuestion.serializer())
 
     val rules get() = EnergyRules(body, lifestyle, goal)
     val configured get() = !intervalsKey.isNullOrBlank()

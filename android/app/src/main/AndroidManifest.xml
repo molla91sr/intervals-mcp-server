@@ -8,6 +8,7 @@
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
+        <package android:name="com.anthropic.claude" />
     </queries>
 
     <application
@@ -33,8 +34,8 @@
         <activity
             android:name=".ui.DictationActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
-            android:excludeFromRecents="true"
             android:exported="false"
+            android:launchMode="singleTask"
             android:taskAffinity="" />
 
         <!-- Strava's page returns here, see StravaAuth.REDIRECT. -->

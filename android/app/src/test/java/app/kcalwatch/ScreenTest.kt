@@ -1,6 +1,9 @@
 package app.kcalwatch
 
 import android.app.Activity
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
@@ -13,11 +16,14 @@ import app.kcalwatch.core.Moment
 import app.kcalwatch.core.PlannedWorkout
 import app.kcalwatch.core.Source
 import app.kcalwatch.data.Store
+import app.kcalwatch.food.ClaudeApp
 import app.kcalwatch.ui.DictationActivity
 import app.kcalwatch.ui.MainActivity
 import app.kcalwatch.ui.SettingsActivity
 import java.io.File
 import java.time.LocalDate
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -55,7 +61,7 @@ class ScreenTest {
     }
 
     private fun open(name: String, type: Class<out Activity>): String {
-        val activity = Robolectric.buildActivity(type).setup().get()
+        val activity = Robolectric.buildActivity(type).setup().windowFocusChanged(true).get()
         val scroll = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
         val width = View.MeasureSpec.makeMeasureSpec(768, View.MeasureSpec.EXACTLY)
         scroll.measure(width, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
@@ -80,8 +86,38 @@ class ScreenTest {
         assertTrue("321 kcal (stima)" in text)
     }
 
-    @Test fun `without a key the dictation says what is missing`() =
-        assertTrue("Manca la chiave Claude" in open("dettatura", DictationActivity::class.java))
+    @Test fun `without speech recognition the dictation asks to write`() =
+        assertTrue("Scrivi qui sotto" in open("dettatura", DictationActivity::class.java))
+
+    @Test fun `a dictation that is with Claude shows the way on`() {
+        store().question = ClaudeApp.question("due gel in bici")
+        val text = open("attesa", DictationActivity::class.java)
+        assertTrue("copia la risposta e torna qui" in text)
+        assertTrue("Incolla la risposta" in text)
+    }
+
+    @Test fun `the copied answer is saved once, on the day of the meal`() {
+        val yesterday = LocalDate.now().minusDays(1)
+        val question = ClaudeApp.question("una mela", yesterday.atTime(23, 58))
+        store().question = question
+        val answer = """{"codice":"${question.code}","voci":[{"alimento":"Mela","quantita":"1","kcal":80,"momento":"giornata"}],"nota":"Mela media."}"""
+        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", answer))
+        val activity = Robolectric.buildActivity(DictationActivity::class.java).setup().windowFocusChanged(true).get()
+        find(activity, "Incolla la risposta")?.performClick()
+        assertEquals(listOf(80), store().food(yesterday).map { it.kcal })
+        assertNull(store().question)
+        find(activity, "Annulla")!!.performClick()
+        assertTrue(store().food(yesterday).isEmpty())
+    }
+
+    private val app get() = ApplicationProvider.getApplicationContext<Application>()
+
+    private fun store() = Store(app, PlainBox())
+
+    private fun find(activity: Activity, label: String): View? =
+        arrayListOf<View>().also {
+            activity.window.decorView.findViewsWithText(it, label, View.FIND_VIEWS_WITH_TEXT)
+        }.firstOrNull { it is TextView && it.text.toString() == label }
 
     @Test fun `the settings open with the saved profile`() =
         assertTrue("1/1/1990" in open("impostazioni", SettingsActivity::class.java))

@@ -36,7 +36,7 @@ Serve Android 8 o successivo.
 |---|---|---|
 | Intervals.icu | Chiave API | *Impostazioni > Impostazioni sviluppatore* su intervals.icu |
 | Strava | ID client e segreto client di una tua applicazione | strava.com/settings/api, con dominio di callback `localhost` |
-| Claude | Chiave API, a consumo e separata dall'abbonamento | platform.claude.com |
+| Claude | Niente, se sul telefono c'è l'app Claude. In alternativa una chiave API, a consumo | platform.claude.com |
 
 Strava serve anche se Intervals riceve già le sue attività: Intervals non può ripassarle ad altre app
 e le consegna vuote. Senza Strava il widget funziona, ma quelle attività restano senza dati.
@@ -44,6 +44,21 @@ e le consegna vuote. Senza Strava il widget funziona, ma quelle attività restan
 Strava ha annunciato un nuovo indirizzo per la sua API dal 2027. Se quello attuale smettesse di
 funzionare, si cambia nelle impostazioni senza reinstallare l'app. Prima controlla quello ufficiale
 nel [changelog di Strava](https://developers.strava.com/docs/changelog/).
+
+## Dettare un pasto
+
+**Senza chiave API** risponde la tua app Claude, con il tuo account:
+
+1. Tocca **Detta pasto** e di' che cosa hai mangiato, distinguendo l'attività dal resto della giornata.
+2. Si apre Claude con la richiesta pronta: inviala.
+3. Copia la risposta e torna in Kcal Watch, che la legge e la salva da sola. Se non succede, tocca
+   **Incolla la risposta**.
+
+Ogni richiesta ha un codice, così una risposta vecchia rimasta negli appunti non viene salvata di
+nuovo. Se l'app Claude manca, la richiesta si apre su claude.ai.
+
+**Con una chiave API** il calcolo avviene dentro Kcal Watch, senza passaggi. **Rimuovi la chiave**,
+nelle impostazioni, riporta al primo modo.
 
 ## Come conta
 
@@ -69,8 +84,11 @@ Tutto resta sul telefono, escluso dai backup. Le chiavi sono cifrate con l'Andro
 parla solo con Intervals, Strava e Claude. A Claude arrivano il testo dettato e l'ora, mai le attività
 o il profilo. Il riconoscimento vocale è quello del telefono.
 
-Il modello è Claude Opus 5.6, che richiede la conservazione dei dati per 30 giorni. Se un controllo di
-sicurezza rifiuta per errore una richiesta, risponde un altro modello Claude.
+Senza chiave API la richiesta resta tra le conversazioni del tuo account Claude. Kcal Watch guarda il
+testo copiato solo mentre aspetta una risposta e la sua schermata è aperta.
+
+Con la chiave API il modello è Claude Opus 5.6, che richiede la conservazione dei dati per 30 giorni.
+Se un controllo di sicurezza rifiuta per errore una richiesta, risponde un altro modello Claude.
 
 ## Compilare
 

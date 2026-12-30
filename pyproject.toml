@@ -118,6 +118,8 @@ default.check-filename = true
 default.check-file = true
 default.unicode = true
 default.locale = "en-us"
+# The Android widget speaks Italian.
+files.extend-exclude = ["android/"]
 
 [tool.pytest.ini_options]
 addopts = "-q"

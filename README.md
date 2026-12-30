@@ -4,6 +4,8 @@ Model Context Protocol (MCP) server for connecting Claude and ChatGPT with the I
 
 If you find the MCP server useful, please consider supporting its continued development with a donation.
 
+This repository also holds [Kcal Watch](android/README.md), a standalone Android widget (in Italian) that shows the day's training and energy balance. It does not need this server.
+
 ## Prerequisites
 
 Before you begin you'll need your Intervals.icu credentials:

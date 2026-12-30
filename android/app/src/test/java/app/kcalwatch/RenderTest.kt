@@ -16,6 +16,7 @@ import app.kcalwatch.core.SeriesKind
 import app.kcalwatch.core.Warning
 import app.kcalwatch.widget.DisplayStatus
 import app.kcalwatch.widget.LcdRenderer
+import app.kcalwatch.voice.PhoneReader
 import app.kcalwatch.voice.Report
 import app.kcalwatch.voice.VoiceState
 import java.io.File
@@ -108,13 +109,14 @@ class RenderTest {
             "due gel e una borraccia di maltodestrine e a pranzo cento grammi di riso con il pollo e un cucchiaio di olio ho dormito sette ore"
         draw("ascolto", done, DisplayStatus(voice = VoiceState.Listening(long)))
         draw("calcolo", done, DisplayStatus(voice = VoiceState.Thinking(long)))
+        val eaten = PhoneReader.read(
+            "yogurt greco con due cucchiai di miele e una manciata di noci, 100 g di riso, 150 g di petto di pollo e un cucchiaio di olio",
+        )
         val report = Report(
-            "SALVATE 1180 KCAL",
-            listOf(
-                "Yogurt greco, circa 170 g" to "102 kcal", "Miele, 2 cucchiai (30 g)" to "94 kcal", "Noci, 1 manciata (30 g)" to "201 kcal",
-                "Riso, 100 g a crudo" to "348 kcal", "Petto di pollo, 150 g" to "188 kcal", "Peso" to "70,4 kg", "RPE 7 · rulli" to "", "ho mal di gola" to "",
-            ),
-            Macros(152.0, 71.0, 38.0), "Stima del telefono, con porzioni tipiche dove manca la quantità.", canUndo = true,
+            "SALVATE ${eaten.foods.sumOf { it.kcal }} KCAL",
+            eaten.foods.map { "${it.name}, ${it.quantity}" to "${it.kcal} kcal" } +
+                listOf("Peso" to "70,4 kg", "RPE 7 · rulli" to "", "ho mal di gola" to ""),
+            eaten.foods.mapNotNull { it.macros }.reduce(Macros::plus), eaten.note, canUndo = true,
         )
         draw("salvato", done, DisplayStatus(voice = VoiceState.Done(report)))
         draw("salvato-breve", done, DisplayStatus(voice = VoiceState.Done(Report("SALVATO", listOf("Peso" to "70,4 kg", "Sonno" to "7 ore e 30 min")))))

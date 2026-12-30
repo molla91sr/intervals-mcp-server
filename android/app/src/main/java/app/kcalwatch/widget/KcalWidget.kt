@@ -157,13 +157,13 @@ class KcalWidget : AppWidgetProvider() {
 
         /** The same content for a screen reader. */
         internal fun describe(view: DayView, status: DisplayStatus): String {
-            if (!status.configured) return "Kcal Watch. Tocca per collegare Intervals e Strava."
             when (val voice = status.voice) {
                 is VoiceState.Listening -> return "Ti ascolto. Tocca STOP per finire."
                 is VoiceState.Thinking -> return "Calcolo."
                 is VoiceState.Done -> return voice.report.run { (listOf(title) + lines.map { "${it.first} ${it.second}" } + note).joinToString(". ") }
                 VoiceState.Idle -> Unit
             }
+            if (!status.configured) return "Kcal Watch. Tocca per collegare Intervals e Strava."
             return buildString {
                 append("Allenamento fatto oggi: ${LcdRenderer.duration(view.doneSec)}, ${view.doneKcal} calorie. ")
                 append("Previsto: ${LcdRenderer.duration(view.plannedSec)}, ${view.plannedKcal} calorie. ")

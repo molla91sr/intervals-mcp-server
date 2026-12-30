@@ -32,6 +32,10 @@ data class DayView(
     val baseKcal: Int?,
     val eatenActivityKcal: Int,
     val eatenDayKcal: Int,
+    /** Null if nothing eaten so far came with its nutrients. */
+    val eatenMacros: Macros?,
+    /** Something was typed in with its calories alone, so the nutrients are not all there. */
+    val macrosPartial: Boolean,
     val warnings: List<Warning>,
     /** Activities known only by their start, since Strava has not filled them in. */
     val withoutData: Int,
@@ -73,6 +77,8 @@ data class DayView(
                 baseKcal = resting?.let { (it * rules.lifestyle).roundToInt() + rules.goal },
                 eatenActivityKcal = eaten(Moment.ACTIVITY),
                 eatenDayKcal = eaten(Moment.DAY),
+                eatenMacros = if (food.isEmpty()) Macros(0.0, 0.0, 0.0) else food.mapNotNull { it.macros }.reduceOrNull(Macros::plus),
+                macrosPartial = food.any { it.macros == null && it.kcal > 0 },
                 warnings = fresh?.warnings.orEmpty(),
                 withoutData = activities.count { it.shell },
             )

@@ -9,7 +9,6 @@ import app.kcalwatch.core.DaySnapshot
 import app.kcalwatch.core.DayView
 import app.kcalwatch.core.EnergyRules
 import app.kcalwatch.core.FoodEntry
-import app.kcalwatch.food.OpenQuestion
 import java.time.LocalDate
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
@@ -60,10 +59,18 @@ class Store(context: Context, private val box: SecretBox = KeystoreSecretBox()) 
         get() = read("snapshot", DaySnapshot.serializer())
         set(value) = write("snapshot", value, DaySnapshot.serializer())
 
-    /** Open while the Claude app has a dictation whose answer has not come back yet. */
-    var question: OpenQuestion?
-        get() = read("question", OpenQuestion.serializer())
-        set(value) = write("question", value, OpenQuestion.serializer())
+    /** Dictated values that Intervals.icu has not taken yet. */
+    var outbox: List<Outgoing>
+        get() = read("outbox", outboxShape).orEmpty()
+        set(value) = write("outbox", value.takeIf { it.isNotEmpty() }, outboxShape)
+
+    /**
+     * The phone has refused the microphone to the widget, so for a day its key opens the app's own
+     * screen. After that the widget tries by itself again: the refusal may have been a passing one.
+     */
+    var talkInApp: Boolean
+        get() = System.currentTimeMillis() - prefs.getLong("refused_at", 0) in 0..DAY_MS
+        set(value) = prefs.edit { if (value) putLong("refused_at", System.currentTimeMillis()) else remove("refused_at") }
 
     val rules get() = EnergyRules(body, lifestyle, goal)
     val configured get() = !intervalsKey.isNullOrBlank()
@@ -74,6 +81,14 @@ class Store(context: Context, private val box: SecretBox = KeystoreSecretBox()) 
 
     fun removeFood(day: LocalDate, which: (FoodEntry) -> Boolean) =
         changeFood(day) { list -> list.filterNot(which) }
+
+    /** Takes back all that the last dictated or typed entry added. */
+    fun undoFood(day: LocalDate): List<FoodEntry> {
+        val last = food(day).lastOrNull()?.batch ?: return emptyList()
+        val gone = food(day).filter { it.batch == last }
+        removeFood(day) { it.batch == last }
+        return gone
+    }
 
     fun dayView(today: LocalDate = LocalDate.now()): DayView =
         DayView.of(today, snapshot, food(today), rules)
@@ -126,7 +141,9 @@ class Store(context: Context, private val box: SecretBox = KeystoreSecretBox()) 
 
     private companion object {
         const val KEEP_DAYS = 60L
+        const val DAY_MS = 86_400_000L
         val lock = Any()
+        val outboxShape = ListSerializer(Outgoing.serializer())
         val diaryShape = MapSerializer(String.serializer(), ListSerializer(FoodEntry.serializer()))
     }
 }

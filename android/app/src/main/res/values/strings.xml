@@ -2,7 +2,11 @@
 <resources>
     <string name="app_name">Kcal Watch</string>
     <string name="widget_description">Allenamento di oggi, calorie spese, mangiate e rimaste</string>
-    <string name="talk">Detta a Claude cosa hai mangiato</string>
+    <string name="talk">Detta pasti, peso, riposo e sensazioni</string>
     <string name="diary">Apri il diario di oggi</string>
     <string name="refresh">Aggiorna i dati</string>
+    <string name="voice_channel">Dettatura</string>
+    <string name="voice_listening">Kcal Watch ti ascolta</string>
+    <string name="voice_stop_hint">Tocca quando hai finito</string>
+    <string name="voice_stop">Stop</string>
 </resources>

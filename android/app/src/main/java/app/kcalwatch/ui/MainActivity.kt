@@ -19,6 +19,7 @@ import app.kcalwatch.widget.LcdRenderer
 import app.kcalwatch.widget.RefreshWorker
 import java.time.LocalDate
 import java.util.UUID
+import kotlin.math.roundToInt
 
 /** Today's diary: what was eaten, what was done, and how the numbers come about. */
 class MainActivity : ComponentActivity() {
@@ -86,6 +87,14 @@ class MainActivity : ComponentActivity() {
         addView(line("Allenamento ancora previsto", "${view.pendingKcal} kcal"))
         addView(line("Mangiate in attività", "${view.eatenActivityKcal} kcal"))
         addView(line("Mangiate nella giornata", "${view.eatenDayKcal} kcal"))
+        view.eatenMacros?.run {
+            addView(line("Carboidrati", "${carbs.roundToInt()} g"))
+            addView(line("Proteine", "${protein.roundToInt()} g"))
+            addView(line("Grassi", "${fat.roundToInt()} g"))
+        }
+        if (view.macrosPartial) addView(kit.hint("Le voci scritte a mano, o salvate da una versione precedente, contano solo nelle calorie."))
+        val waiting = store.outbox.size
+        if (waiting > 0) addView(kit.hint("Da inviare a Intervals: $waiting. Parte con il prossimo aggiornamento."))
         view.warnings.forEach { addView(kit.hint("Attenzione: ${it.label.lowercase()}")) }
         if (view.withoutData > 0) {
             addView(kit.hint("${view.withoutData} attività senza dati: Intervals le riceve vuote da Strava. Collega Strava per contarle."))
@@ -101,9 +110,10 @@ class MainActivity : ComponentActivity() {
             addView(kit.hint("${moment.label} · ${entries.sumOf { it.kcal }} KCAL"))
             for (entry in entries) addView(entry(today, entry))
         }
-        addView(kit.button("Detta a Claude", Lcd.RED) {
-            startActivity(Intent(this@MainActivity, DictationActivity::class.java))
+        addView(kit.button("Detta", Lcd.RED) {
+            startActivity(Intent(this@MainActivity, DictationActivity::class.java).putExtra(DictationActivity.LISTEN, true))
         })
+        addView(kit.button("Scrivi una frase") { startActivity(Intent(this@MainActivity, DictationActivity::class.java)) })
         addView(kit.hint("Oppure aggiungi a mano:"))
         for (field in listOf(name, kcal)) {
             // The fields outlive each redraw of the screen.
@@ -132,7 +142,10 @@ class MainActivity : ComponentActivity() {
 
     private fun entry(today: LocalDate, entry: FoodEntry) = kit.row().apply {
         val quantity = if (entry.quantity.isBlank()) "" else ", ${entry.quantity}"
-        addView(kit.label(entry.name + quantity).weighted(1f))
+        addView(kit.column().apply {
+            addView(kit.label(entry.name + quantity))
+            entry.macros?.let { addView(kit.hint("C ${it.carbs.roundToInt()} · P ${it.protein.roundToInt()} · G ${it.fat.roundToInt()} g")) }
+        }.weighted(1f))
         addView(kit.label("${entry.kcal} kcal").apply { setPadding(kit.dp(8), 0, kit.dp(8), 0) })
         addView(kit.button("✕") {
             store.removeFood(today) { it.id == entry.id }

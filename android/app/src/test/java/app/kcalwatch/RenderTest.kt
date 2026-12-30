@@ -7,6 +7,7 @@ import app.kcalwatch.core.DaySnapshot
 import app.kcalwatch.core.DayView
 import app.kcalwatch.core.EnergyRules
 import app.kcalwatch.core.FoodEntry
+import app.kcalwatch.core.Macros
 import app.kcalwatch.core.Moment
 import app.kcalwatch.core.NextWorkout
 import app.kcalwatch.core.PlannedWorkout
@@ -15,6 +16,8 @@ import app.kcalwatch.core.SeriesKind
 import app.kcalwatch.core.Warning
 import app.kcalwatch.widget.DisplayStatus
 import app.kcalwatch.widget.LcdRenderer
+import app.kcalwatch.voice.Report
+import app.kcalwatch.voice.VoiceState
 import java.io.File
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
@@ -43,9 +46,9 @@ class RenderTest {
     )
     private val weights = PlannedWorkout("2", "Palestra forza", "WeightTraining", 3600, 350, 20)
     private val meals = listOf(
-        FoodEntry("1", "a", "Gel", "2", 200, Moment.ACTIVITY),
-        FoodEntry("2", "a", "Borraccia", "750 ml", 160, Moment.ACTIVITY),
-        FoodEntry("3", "a", "Pasta", "120 g", 1060, Moment.DAY),
+        FoodEntry("1", "a", "Gel", "2", 200, Moment.ACTIVITY, 50.0, 0.0, 0.0),
+        FoodEntry("2", "a", "Borraccia", "750 ml", 160, Moment.ACTIVITY, 40.0, 0.0, 0.0),
+        FoodEntry("3", "a", "Pasta", "120 g", 1060, Moment.DAY, 160.0, 41.0, 28.0),
     )
     private val next = NextWorkout(DAY.plusDays(2), "Fondo lento", 9000)
 
@@ -97,6 +100,26 @@ class RenderTest {
 
     @Test fun `no profile yet`() =
         draw("profilo", day(null, emptyList(), EnergyRules(PERSON.copy(heightCm = null))), DisplayStatus(refreshing = true))
+
+    @Test fun `listening, then the result`() {
+        val done = day(DaySnapshot(DAY, at(13, 10), listOf(ride), listOf(threshold.copy(done = true))))
+        draw("ascolto-inizio", done, DisplayStatus(voice = VoiceState.Listening("")))
+        val long = "allora a colazione ho mangiato uno yogurt greco con due cucchiai di miele e una manciata di noci poi in bici " +
+            "due gel e una borraccia di maltodestrine e a pranzo cento grammi di riso con il pollo e un cucchiaio di olio ho dormito sette ore"
+        draw("ascolto", done, DisplayStatus(voice = VoiceState.Listening(long)))
+        draw("calcolo", done, DisplayStatus(voice = VoiceState.Thinking(long)))
+        val report = Report(
+            "SALVATE 1180 KCAL",
+            listOf(
+                "Yogurt greco, circa 170 g" to "102 kcal", "Miele, 2 cucchiai (30 g)" to "94 kcal", "Noci, 1 manciata (30 g)" to "201 kcal",
+                "Riso, 100 g a crudo" to "348 kcal", "Petto di pollo, 150 g" to "188 kcal", "Peso" to "70,4 kg", "RPE 7 · rulli" to "", "ho mal di gola" to "",
+            ),
+            Macros(152.0, 71.0, 38.0), "Stima del telefono, con porzioni tipiche dove manca la quantità.", canUndo = true,
+        )
+        draw("salvato", done, DisplayStatus(voice = VoiceState.Done(report)))
+        draw("salvato-breve", done, DisplayStatus(voice = VoiceState.Done(Report("SALVATO", listOf("Peso" to "70,4 kg", "Sonno" to "7 ore e 30 min")))))
+        draw("non-capito", done, DisplayStatus(voice = VoiceState.Done(Report("NON HO CAPITO", note = "Ho sentito: buongiorno come va"))))
+    }
 
     @Test fun `not connected`() = draw("inizio", day(null, emptyList()), DisplayStatus(configured = false))
 }

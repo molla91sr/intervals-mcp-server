@@ -11,10 +11,15 @@ import kotlin.math.roundToInt
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 
 @Serializable
 data class IntervalsActivityDto(
@@ -123,12 +128,32 @@ class IntervalsApi(
         return pickSeries(streams["watts"], streams["heartrate"], blocks)
     }
 
-    private fun get(path: String, vararg query: Pair<String, String>): Request {
+    /** The note that the day already has, or an empty one. */
+    suspend fun comments(day: LocalDate): String = try {
+        val record = http.fetch(get("athlete/0/wellness/$day"), JsonObject.serializer())
+        (record["comments"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+    } catch (e: HttpException) {
+        if (e.status == 404) "" else throw e
+    }
+
+    /** Changes only the given fields of the day. */
+    suspend fun putWellness(day: LocalDate, fields: JsonObject) = put("athlete/0/wellness/$day", fields)
+
+    /** Changes only the given fields. The site refuses this for what it imported from Strava. */
+    suspend fun putActivity(id: String, fields: JsonObject) = put("activity/$id", fields)
+
+    private suspend fun put(path: String, fields: JsonObject) {
+        val body = fields.toString().toRequestBody("application/json".toMediaType())
+        http.send(request(path).put(body).build())
+    }
+
+    private fun get(path: String, vararg query: Pair<String, String>) = request(path, *query).build()
+
+    private fun request(path: String, vararg query: Pair<String, String>): Request.Builder {
         val url = base.newBuilder().addPathSegments(path)
         query.forEach { (name, value) -> url.addQueryParameter(name, value) }
         return Request.Builder().url(url.build())
             .header("Authorization", Credentials.basic("API_KEY", apiKey))
-            .build()
     }
 }
 

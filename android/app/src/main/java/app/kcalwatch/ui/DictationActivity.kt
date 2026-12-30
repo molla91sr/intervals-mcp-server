@@ -1,234 +1,171 @@
 package app.kcalwatch.ui
 
-import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
+import android.Manifest.permission.POST_NOTIFICATIONS
+import android.Manifest.permission.RECORD_AUDIO
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.speech.RecognizerIntent
+import android.provider.Settings
 import android.text.InputType
-import android.view.View
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.kcalwatch.data.Store
-import app.kcalwatch.food.ClaudeApp
-import app.kcalwatch.food.FoodEstimate
-import app.kcalwatch.food.FoodEstimator
-import app.kcalwatch.food.FoodException
-import app.kcalwatch.food.OpenQuestion
+import app.kcalwatch.voice.Report
+import app.kcalwatch.voice.Voice
+import app.kcalwatch.voice.VoiceService
+import app.kcalwatch.voice.VoiceState
 import app.kcalwatch.widget.KcalWidget
 import app.kcalwatch.widget.Lcd
-import java.time.LocalDate
-import kotlinx.coroutines.Job
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
- * Listens, lets Claude work out the calories, saves them, and offers to take them back. With an API
- * key Claude answers right here. Without one the Claude app does, and its copied answer is picked up
- * when the person comes back.
+ * The dictation of the widget with a screen: asks once for the microphone, shows all that is heard,
+ * and takes a typed sentence just as well.
  */
 class DictationActivity : ComponentActivity() {
-    private lateinit var store: Store
     private lateinit var kit: Kit
     private lateinit var status: TextView
+    private lateinit var heard: TextView
     private lateinit var result: LinearLayout
-    private var running: Job? = null
+    private lateinit var talk: Button
 
     /** The person has just asked to dictate, so listen as soon as the screen is there. */
-    private var justOpened = false
-
-    /** The last copied text that was looked at: the phone reports each look to the person. */
-    private var seenClip = 0L
+    private var wantsToListen = false
 
     private val text by lazy {
         kit.field(
-            "Es. durante l'uscita due gel e una borraccia, a pranzo 100 grammi di pasta",
+            "Es. peso 70 e mezzo, a pranzo 100 grammi di pasta",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
         )
     }
 
-    private val listen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        val heard = it.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (heard.isNullOrBlank()) {
-            status.text = "Non ho sentito nulla. Riprova o scrivi qui sotto."
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (VoiceService.allowed(this)) {
+            // From now on the key of the widget listens by itself.
+            Store(this).talkInApp = false
+            KcalWidget.redraw(this)
+            VoiceService.tap(this)
         } else {
-            text.setText(heard)
-            estimate()
+            status.text = "Serve il permesso del microfono."
+            result.removeAllViews()
+            result.addView(kit.button("Apri i permessi") {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+            })
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        store = Store(this)
         kit = Kit(this)
-        status = kit.label("Cosa hai mangiato o bevuto?", 18f)
+        status = kit.label("", 20f)
+        heard = kit.label("", 18f)
         result = kit.column()
+        talk = kit.button("Detta", Lcd.RED) { talk() }.apply {
+            textSize = 22f
+            minHeight = kit.dp(84)
+        }
         val body = kit.column()
-        body.addView(kit.label("DETTA PASTO", 22f, Lcd.CASE_TEXT))
+        body.addView(kit.label("DETTA", 22f, Lcd.CASE_TEXT))
         body.addView(kit.glass().apply {
             addView(status)
-            addView(text)
+            addView(heard)
             addView(result)
         })
-        body.addView(kit.button("Detta", Lcd.RED) { dictate() })
-        body.addView(kit.button("Calcola il testo scritto") { estimate() })
+        body.addView(talk)
+        body.addView(kit.glass().apply {
+            addView(kit.hint("Oppure scrivi:"))
+            addView(text)
+            addView(kit.button("Salva il testo scritto") { save() })
+        })
         body.addView(kit.button("Chiudi") { finish() })
         kit.screen(this, body)
-        justOpened = savedInstanceState == null
+        wantsToListen = savedInstanceState == null && intent.getBooleanExtra(LISTEN, false)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { Voice.state.collect(::show) }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        justOpened = true
-        if (hasWindowFocus()) arrive()
+        wantsToListen = intent.getBooleanExtra(LISTEN, false)
     }
 
-    /** Only a screen in focus may look at what has been copied. */
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) arrive()
+    override fun onResume() {
+        super.onResume()
+        if (!wantsToListen) return
+        wantsToListen = false
+        if (!Voice.state.value.busy) talk()
     }
 
-    private fun arrive() {
-        val opened = justOpened
-        justOpened = false
-        val question = store.question
-        if (question != null) {
-            if (collect(question)) return
-            if (System.currentTimeMillis() - question.askedAt < WAIT_MS) return
-        }
-        if (opened) dictate()
-    }
-
-    private fun dictate() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "it-IT")
-            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Cosa hai mangiato, in attività e nella giornata?")
-            // Time to think between one food and the next.
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
-        // Asked first: a launch that fails still sends an empty result, which would hide the reason.
-        if (intent.resolveActivity(packageManager) == null) {
-            status.text = "Su questo telefono manca la dettatura Google. Scrivi qui sotto."
-        } else {
-            listen.launch(intent)
-        }
-    }
-
-    private fun estimate() {
-        val words = text.text.toString().trim()
-        val key = store.claudeKey
+    private fun talk() {
         when {
-            running?.isActive == true -> return
-            words.isEmpty() -> status.text = "Detta o scrivi prima cosa hai mangiato."
-            key == null -> askApp(words)
-            else -> running = lifecycleScope.launch {
-                result.removeAllViews()
-                status.text = "Claude sta calcolando…"
-                try {
-                    show(FoodEstimator(key).estimate(words), LocalDate.now())
-                } catch (e: FoodException) {
-                    status.text = e.message
-                    result.addView(kit.button("Chiedi all'app Claude") { askApp(words) })
-                }
-            }
+            VoiceService.allowed(this) -> VoiceService.tap(this)
+            // The notice carries a stop button, for when the widget is out of sight.
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> permission.launch(arrayOf(RECORD_AUDIO, POST_NOTIFICATIONS))
+            else -> permission.launch(arrayOf(RECORD_AUDIO))
         }
     }
 
-    // --- the way through the Claude app ---
-
-    private fun askApp(words: String) {
-        val question = ClaudeApp.question(words)
-        store.question = question
-        waitFor(question)
-        openClaude(question)
-    }
-
-    private fun openClaude(question: OpenQuestion) {
-        try {
-            startActivity(ClaudeApp.intent(question, packageManager))
-        } catch (_: ActivityNotFoundException) {
-            status.text = "Non trovo l'app Claude. Copia la richiesta e incollala dove usi Claude."
-        }
-    }
-
-    private fun waitFor(question: OpenQuestion) {
-        status.text = "In Claude: invia il messaggio, copia la risposta e torna qui."
-        result.removeAllViews()
-        result.addView(kit.button("Incolla la risposta", Lcd.RED) { collect(question, asked = true) })
-        result.addView(kit.button("Riapri Claude") {
-            waitFor(question)
-            openClaude(question)
-        })
-        result.addView(kit.button("Copia la richiesta") {
-            clipboard.setPrimaryClip(ClipData.newPlainText("Kcal Watch", ClaudeApp.prompt(question)))
-            status.text = "Richiesta copiata: incollala in Claude, poi copia la risposta e torna qui."
-        })
-    }
-
-    private val clipboard get() = getSystemService(ClipboardManager::class.java)
-
-    /** Saves the answer if it has been copied. Unasked it looks at each newly copied text once. */
-    private fun collect(question: OpenQuestion, asked: Boolean = false): Boolean {
-        if (result.childCount == 0) waitFor(question)
-        val copied = clipboard.primaryClipDescription?.timestamp ?: 0L
-        if (!asked && (copied <= question.askedAt || copied == seenClip)) return false
-        seenClip = copied
-        val clip = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)
-        try {
-            val estimate = ClaudeApp.read(clip?.toString().orEmpty(), question)
-            if (estimate != null) {
-                store.question = null
-                show(estimate, question.day)
-                return true
-            }
-            if (asked) status.text = "Nel testo copiato non c'è la risposta di Claude. Copiala tutta e riprova."
-        } catch (e: FoodException) {
-            status.text = e.message
-        }
-        return false
-    }
-
-    // --- the result ---
-
-    private fun show(estimate: FoodEstimate, day: LocalDate) {
-        result.removeAllViews()
-        val entries = estimate.entries
-        if (entries.isEmpty()) {
-            status.text = estimate.note.ifBlank { "Non ho trovato alimenti nel testo." }
+    private fun save() {
+        val words = text.text.toString().trim()
+        if (words.isEmpty()) {
+            text.error = "Scrivi prima qualcosa"
             return
         }
-        store.addFood(day, entries)
-        KcalWidget.redraw(this)
-        // The text has been used: a second tap must not save the same meal twice.
         text.setText("")
-        status.text = "Salvate ${entries.sumOf { it.kcal }} kcal"
-        for (entry in entries) {
-            result.addView(kit.row().apply {
-                addView(kit.label("${entry.name}, ${entry.quantity}").weighted(1f))
-                addView(kit.label("${entry.kcal} kcal"))
-            })
-            result.addView(kit.hint(entry.moment.label))
-        }
-        if (estimate.note.isNotBlank()) result.addView(kit.hint(estimate.note))
-        val undo = kit.button("Annulla") {}
-        undo.setOnClickListener {
-            store.removeFood(day) { it.batch == entries.first().batch }
-            KcalWidget.redraw(this)
-            result.removeAllViews()
-            undo.visibility = View.GONE
-            status.text = "Annullato: non ho salvato nulla."
-        }
-        result.addView(undo)
+        VoiceService.write(this, words)
     }
 
-    private companion object {
-        /** So long the key of the widget waits for an answer before it listens for a new meal. */
-        const val WAIT_MS = 10 * 60 * 1000L
+    private fun show(state: VoiceState) {
+        talk.text = if (state is VoiceState.Listening) "■  Stop" else "Detta"
+        talk.isEnabled = state !is VoiceState.Thinking
+        when (state) {
+            VoiceState.Idle -> if (result.childCount == 0) {
+                status.text = "Tocca Detta e parla quanto vuoi. Tocca Stop per finire."
+                heard.text = "Pasti, peso, sonno, RPE, come ti senti: finisce tutto al suo posto."
+            }
+            is VoiceState.Listening -> {
+                result.removeAllViews()
+                status.text = "Ti ascolto…"
+                heard.text = state.text
+            }
+            is VoiceState.Thinking -> {
+                result.removeAllViews()
+                status.text = "Calcolo e salvo…"
+                heard.text = state.text
+            }
+            is VoiceState.Done -> show(state.report)
+        }
+    }
+
+    private fun show(report: Report) {
+        status.text = report.title
+        heard.text = ""
+        result.removeAllViews()
+        for ((name, value) in report.lines) {
+            result.addView(kit.row().apply {
+                addView(kit.label(name).weighted(1f))
+                addView(kit.label(value))
+            })
+        }
+        report.macros?.let {
+            result.addView(kit.label("Carbo ${it.carbs.roundToInt()} · Proteine ${it.protein.roundToInt()} · Grassi ${it.fat.roundToInt()} g"))
+        }
+        if (report.note.isNotEmpty()) result.addView(kit.hint(report.note))
+        if (report.canUndo) result.addView(kit.button("Annulla il pasto") { VoiceService.undo(this) })
+        if (result.childCount == 0) result.addView(kit.hint(" "))
+    }
+
+    companion object {
+        const val LISTEN = "listen"
     }
 }

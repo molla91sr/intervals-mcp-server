@@ -11,6 +11,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.kcalwatch.data.DayLoader
+import app.kcalwatch.data.Outbox
 import app.kcalwatch.data.Store
 import java.time.Duration
 import java.time.LocalDate
@@ -22,7 +23,11 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         val store = Store(applicationContext)
         try {
-            if (store.configured) store.snapshot = DayLoader(store).load(LocalDate.now())
+            if (store.configured) {
+                val snapshot = DayLoader(store).load(LocalDate.now())
+                store.snapshot = snapshot
+                Outbox(store).send(snapshot.activities)
+            }
         } finally {
             // Also after a failure: the word "refreshing" must not stay.
             KcalWidget.redraw(applicationContext)

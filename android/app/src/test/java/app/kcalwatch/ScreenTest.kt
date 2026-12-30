@@ -2,28 +2,32 @@ package app.kcalwatch
 
 import android.app.Activity
 import android.app.Application
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration as WorkConfiguration
+import androidx.work.WorkManager
 import app.kcalwatch.core.DaySnapshot
 import app.kcalwatch.core.FoodEntry
+import app.kcalwatch.core.Macros
 import app.kcalwatch.core.Moment
 import app.kcalwatch.core.PlannedWorkout
 import app.kcalwatch.core.Source
 import app.kcalwatch.data.Store
-import app.kcalwatch.food.ClaudeApp
 import app.kcalwatch.ui.DictationActivity
 import app.kcalwatch.ui.MainActivity
 import app.kcalwatch.ui.SettingsActivity
+import app.kcalwatch.voice.Report
+import app.kcalwatch.voice.Voice
+import app.kcalwatch.voice.VoiceState
 import java.io.File
 import java.time.LocalDate
+import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -32,6 +36,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
 
 /** Opens each screen with made-up data and draws all of it to build/screens, to be looked at. */
 @RunWith(RobolectricTestRunner::class)
@@ -42,6 +47,7 @@ class ScreenTest {
 
     @Before fun fill() {
         val today = LocalDate.now()
+        if (!WorkManager.isInitialized()) WorkManager.initialize(app, WorkConfiguration.Builder().build())
         val store = Store(ApplicationProvider.getApplicationContext(), PlainBox())
         store.body = PERSON
         val ride = onIntervals("i1", today.atTime(9, 0), 5520, kcal = 1180)
@@ -55,7 +61,7 @@ class ScreenTest {
             today,
             listOf(
                 FoodEntry("1", "a", "Gel", "2", 200, Moment.ACTIVITY),
-                FoodEntry("2", "b", "Pasta al pomodoro con parmigiano", "120 g", 560, Moment.DAY),
+                FoodEntry("2", "b", "Pasta al pomodoro con parmigiano", "120 g", 560, Moment.DAY, 94.0, 22.0, 13.0),
             ),
         )
     }
@@ -86,41 +92,46 @@ class ScreenTest {
         assertTrue("321 kcal (stima)" in text)
     }
 
-    @Test fun `without speech recognition the dictation asks to write`() =
-        assertTrue("Scrivi qui sotto" in open("dettatura", DictationActivity::class.java))
+    @Test fun `the dictation screen says how it works`() =
+        assertTrue("Tocca Stop per finire" in open("dettatura", DictationActivity::class.java))
 
-    @Test fun `a dictation that is with Claude shows the way on`() {
-        store().question = ClaudeApp.question("due gel in bici")
-        val text = open("attesa", DictationActivity::class.java)
-        assertTrue("copia la risposta e torna qui" in text)
-        assertTrue("Incolla la risposta" in text)
+    @Test fun `a report shows what was saved and can take it back`() {
+        val report = Report(
+            "SALVATE 353 KCAL", listOf("Pasta, 100 g a crudo" to "353 kcal", "Peso" to "70,4 kg"),
+            Macros(71.0, 13.0, 1.5), "Stima del telefono.", canUndo = true,
+        )
+        Voice.set(VoiceState.Done(report))
+        val text = open("salvato", DictationActivity::class.java)
+        assertTrue("70,4 kg" in text && "Carbo 71" in text && "Annulla il pasto" in text)
     }
 
-    @Test fun `the question can be copied by hand and is not taken for its answer`() {
-        val question = ClaudeApp.question("una mela")
-        store().question = question
+    @Test fun `a typed sentence is saved like a spoken one`() {
         val activity = Robolectric.buildActivity(DictationActivity::class.java).setup().windowFocusChanged(true).get()
-        find(activity, "Copia la richiesta")!!.performClick()
-        val copied = app.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text
-        assertEquals(ClaudeApp.prompt(question), copied.toString())
-        find(activity, "Incolla la risposta")!!.performClick()
-        assertEquals(question, store().question)
-        assertTrue(store().food(question.day).none { it.name == "una mela" })
+        val content = activity.findViewById<ViewGroup>(android.R.id.content)
+        all(content).filterIsInstance<EditText>().single().setText("due banane")
+        find(activity, "Salva il testo scritto")!!.performClick()
+        // The sentence is read off the main thread.
+        repeat(200) {
+            ShadowLooper.idleMainLooper()
+            if (Voice.state.value !is VoiceState.Done) Thread.sleep(20)
+        }
+        assertEquals(211, store().food(LocalDate.now()).last().kcal)
+        assertEquals("SALVATE 211 KCAL", texts(content).map { "$it" }.first { it.startsWith("SAL") })
     }
 
-    @Test fun `the copied answer is saved once, on the day of the meal`() {
-        val yesterday = LocalDate.now().minusDays(1)
-        val question = ClaudeApp.question("una mela", yesterday.atTime(23, 58))
-        store().question = question
-        val answer = """{"codice":"${question.code}","voci":[{"alimento":"Mela","quantita":"1","kcal":80,"momento":"giornata"}],"nota":"Mela media."}"""
-        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", answer))
-        val activity = Robolectric.buildActivity(DictationActivity::class.java).setup().windowFocusChanged(true).get()
-        find(activity, "Incolla la risposta")?.performClick()
-        assertEquals(listOf(80), store().food(yesterday).map { it.kcal })
-        assertNull(store().question)
-        find(activity, "Annulla")!!.performClick()
-        assertTrue(store().food(yesterday).isEmpty())
+    @Test fun `the settings show a weight that was dictated meanwhile`() {
+        val screen = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        val content = screen.get().findViewById<ViewGroup>(android.R.id.content)
+        screen.pause().stop()
+        store().run { body = body.copy(weightKg = 88.8) }
+        screen.restart().start().resume()
+        assertTrue("88,8" in texts(content).map { "$it" })
     }
+
+    @After fun quiet() = Voice.set(VoiceState.Idle)
+
+    private fun all(view: View): List<View> =
+        listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { all(view.getChildAt(it)) } else emptyList()
 
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
 

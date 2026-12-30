@@ -43,6 +43,12 @@ class SettingsActivity : ComponentActivity() {
     private lateinit var stravaStatus: TextView
     private lateinit var profile: ProfileFields
 
+    /** A dictation may have changed the weight while this screen was left open. */
+    override fun onStart() {
+        super.onStart()
+        if (profile.shown != store.body) profile.show(store.body)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
@@ -200,13 +206,14 @@ class SettingsActivity : ComponentActivity() {
         addView(kit.title("3. Claude (facoltativo)"))
         addView(
             kit.hint(
-                "Senza chiave non devi fare nulla: il pasto dettato si apre nella tua app Claude, lo " +
-                    "invii, copi la risposta e torni qui. Con una chiave API di platform.claude.com " +
-                    "fa tutto da solo, ma si paga a consumo. A Claude va solo il testo che detti.",
+                "Senza chiave i pasti si calcolano sul telefono, con una tabella di oltre 200 alimenti " +
+                    "comuni: gratis, ma più approssimativo. Con una chiave API di platform.claude.com " +
+                    "li calcola Claude, che capisce qualunque piatto e si paga a consumo. In quel " +
+                    "caso a Claude va tutto il testo che detti, anche su peso e salute.",
             ),
         )
         val key = secretField(CLAUDE_KEY, store.claudeKey != null)
-        val withoutKey = "Nessuna chiave: si usa l'app Claude."
+        val withoutKey = "Nessuna chiave: calcola il telefono."
         val status = kit.hint(if (store.claudeKey != null) "Chiave salvata." else withoutKey)
         addView(key)
         addView(kit.button("Salva") {
@@ -217,7 +224,7 @@ class SettingsActivity : ComponentActivity() {
                 store.claudeKey = value
                 key.setText("")
                 key.hint = SAVED
-                status.text = "Chiave salvata. Prova il tasto Detta pasto."
+                status.text = "Chiave salvata. Prova il tasto Detta."
             }
         })
         addView(kit.button("Rimuovi la chiave") {
@@ -239,7 +246,12 @@ class SettingsActivity : ComponentActivity() {
         val male: RadioButton,
         val female: RadioButton,
     ) {
+        /** What the fields were last filled with. */
+        var shown: Body? = null
+            private set
+
         fun show(body: Body) {
+            shown = body
             weight.setText(plain(body.weightKg))
             height.setText(plain(body.heightCm))
             birth.setText(body.birthDate?.format(DATE).orEmpty())
@@ -366,7 +378,7 @@ class SettingsActivity : ComponentActivity() {
     private companion object {
         const val CLAUDE_KEY = "Chiave API di Claude"
         const val SAVED = "Salvata (incolla per cambiarla)"
-        fun plain(value: Double?) = value?.let { if (it % 1.0 == 0.0) "${it.toInt()}" else "$it" }.orEmpty()
+        fun plain(value: Double?) = value?.let { if (it % 1.0 == 0.0) "${it.toInt()}" else "$it".replace('.', ',') }.orEmpty()
         val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("d/M/yyyy")
     }
 }

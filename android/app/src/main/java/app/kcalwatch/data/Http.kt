@@ -27,6 +27,11 @@ class Http(
         .callTimeout(40, TimeUnit.SECONDS)
         .build(),
 ) {
+    /** For a change: the status alone says whether it was taken. */
+    suspend fun send(request: Request) = withContext(Dispatchers.IO) {
+        client.newCall(request).execute().use { if (!it.isSuccessful) throw HttpException(it.code) }
+    }
+
     suspend fun <T> fetch(request: Request, shape: DeserializationStrategy<T>): T =
         withContext(Dispatchers.IO) {
             client.newCall(request).execute().use { response ->

@@ -13,12 +13,23 @@ import android.widget.RemoteViews
 import app.kcalwatch.R
 import app.kcalwatch.core.DayView
 import app.kcalwatch.data.Store
-import app.kcalwatch.ui.DictationActivity
 import app.kcalwatch.ui.MainActivity
 import app.kcalwatch.ui.SettingsActivity
+import app.kcalwatch.voice.Voice
+import app.kcalwatch.voice.VoiceService
+import app.kcalwatch.voice.VoiceState
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class KcalWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
@@ -49,10 +60,29 @@ class KcalWidget : AppWidgetProvider() {
 
         /** A picture beyond this gains nothing, and the system limits what a widget may hold. */
         private const val MAX_PIXELS = 1_900_000.0
+        private const val REST_MS = 600L
 
         fun redraw(context: Context, refreshing: Boolean = false) {
             val manager = AppWidgetManager.getInstance(context)
             draw(context, manager, idsOf(context, manager), refreshing)
+        }
+
+        private val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val waiting = AtomicBoolean()
+        private val turn = Mutex()
+
+        /** For what changes with each spoken word: draws the latest state, a picture or two a second. */
+        fun redrawSoon(context: Context) {
+            if (!waiting.compareAndSet(false, true)) return
+            val app = context.applicationContext
+            background.launch {
+                turn.withLock {
+                    // From here on a new state asks for a picture of its own.
+                    waiting.set(false)
+                    redraw(app)
+                    delay(REST_MS)
+                }
+            }
         }
 
         fun placed(context: Context) = idsOf(context, AppWidgetManager.getInstance(context)).isNotEmpty()
@@ -60,6 +90,8 @@ class KcalWidget : AppWidgetProvider() {
         private fun idsOf(context: Context, manager: AppWidgetManager) =
             manager.getAppWidgetIds(ComponentName(context, KcalWidget::class.java))
 
+        /** One at a time, so that the latest state is also the last one drawn. */
+        @Synchronized
         private fun draw(
             context: Context,
             manager: AppWidgetManager,
@@ -69,7 +101,7 @@ class KcalWidget : AppWidgetProvider() {
             if (ids.isEmpty()) return
             val store = Store(context)
             val view = store.dayView()
-            val status = DisplayStatus(store.configured, refreshing)
+            val status = DisplayStatus(store.configured, refreshing, Voice.state.value)
             val renderer = LcdRenderer(context)
             for (id in ids) {
                 val (width, height) = sizePx(context, manager.getAppWidgetOptions(id))
@@ -79,7 +111,8 @@ class KcalWidget : AppWidgetProvider() {
                 val home = if (status.configured) MainActivity::class.java else SettingsActivity::class.java
                 views.setOnClickPendingIntent(R.id.open, open(context, home))
                 views.setOnClickPendingIntent(R.id.diary, open(context, home))
-                views.setOnClickPendingIntent(R.id.talk, open(context, DictationActivity::class.java))
+                views.setOnClickPendingIntent(R.id.talk, VoiceService.key(context))
+                views.setContentDescription(R.id.talk, context.getString(if (status.voice.busy) R.string.voice_stop else R.string.talk))
                 views.setOnClickPendingIntent(R.id.refresh, refresh(context))
                 manager.updateAppWidget(id, views)
             }
@@ -124,13 +157,20 @@ class KcalWidget : AppWidgetProvider() {
 
         /** The same content for a screen reader. */
         internal fun describe(view: DayView, status: DisplayStatus): String {
-            if (!status.configured) return "Kcal Watch. Tocca per collegare Intervals, Strava e Claude."
+            if (!status.configured) return "Kcal Watch. Tocca per collegare Intervals e Strava."
+            when (val voice = status.voice) {
+                is VoiceState.Listening -> return "Ti ascolto. Tocca STOP per finire."
+                is VoiceState.Thinking -> return "Calcolo."
+                is VoiceState.Done -> return voice.report.run { (listOf(title) + lines.map { "${it.first} ${it.second}" } + note).joinToString(". ") }
+                VoiceState.Idle -> Unit
+            }
             return buildString {
                 append("Allenamento fatto oggi: ${LcdRenderer.duration(view.doneSec)}, ${view.doneKcal} calorie. ")
                 append("Previsto: ${LcdRenderer.duration(view.plannedSec)}, ${view.plannedKcal} calorie. ")
                 view.pending.forEach { append("Da fare: ${it.name}. ") }
                 view.spentKcal?.let { append("Calorie spese nella giornata: $it. ") }
                 append("Calorie mangiate: ${view.eatenKcal}. ")
+                view.eatenMacros?.run { append("Carboidrati ${carbs.roundToInt()}, proteine ${protein.roundToInt()}, grassi ${fat.roundToInt()} grammi. ") }
                 view.remainingKcal?.let {
                     append(if (it >= 0) "Ancora da mangiare: $it calorie." else "Mangiate in più: ${-it} calorie.")
                 }

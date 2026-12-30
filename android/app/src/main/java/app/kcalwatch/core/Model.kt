@@ -125,4 +125,10 @@ data class FoodEntry(
     val quantity: String,
     val kcal: Int,
     val moment: Moment,
-)
+    /** Grams. Unknown for what was typed in by hand. */
+    val carbs: Double? = null,
+    val protein: Double? = null,
+    val fat: Double? = null,
+) {
+    val macros get() = if (carbs != null && protein != null && fat != null) Macros(carbs, protein, fat) else null
+}

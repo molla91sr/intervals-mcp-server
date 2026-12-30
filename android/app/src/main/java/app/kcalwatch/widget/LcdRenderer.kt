@@ -14,6 +14,9 @@ import app.kcalwatch.core.Activity
 import app.kcalwatch.core.DayView
 import app.kcalwatch.core.PlannedWorkout
 import app.kcalwatch.core.SeriesKind
+import app.kcalwatch.core.sportName
+import app.kcalwatch.voice.Report
+import app.kcalwatch.voice.VoiceState
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -42,6 +45,7 @@ object Lcd {
 data class DisplayStatus(
     val configured: Boolean = true,
     val refreshing: Boolean = false,
+    val voice: VoiceState = VoiceState.Idle,
 )
 
 /**
@@ -78,7 +82,11 @@ class LcdRenderer(context: Context) {
             val glass = RectF(10f, 10f, WIDTH - 10f, keysTop - 2f)
             drawGlass(glass)
             val inner = RectF(glass.left + 12f, glass.top + 9f, glass.right - 12f, glass.bottom - 9f)
-            if (status.configured) drawDay(inner) else drawWelcome(inner)
+            when {
+                status.voice != VoiceState.Idle -> drawVoice(inner)
+                status.configured -> drawDay(inner)
+                else -> drawWelcome(inner)
+            }
             drawKeys(keysTop)
         }
 
@@ -110,14 +118,24 @@ class LcdRenderer(context: Context) {
             val diary = RectF(talk.right + 6f, keyTop, 10f + width * (TALK_SHARE + SIDE_SHARE) - 3f, bottom)
             val refresh = RectF(diary.right + 6f, keyTop, WIDTH - 10f, bottom)
 
-            key(talk, Lcd.RED, Color.WHITE)
-            val label = "DETTA PASTO"
-            val size = min(19f, talk.height() * 0.42f)
+            val listening = status.voice is VoiceState.Listening
+            val thinking = status.voice is VoiceState.Thinking
+            // While it listens the key turns inside out: the next tap does something else.
+            val ink = if (listening) Lcd.RED else Color.WHITE
+            key(talk, if (listening) Color.WHITE else if (thinking) Lcd.KEY else Lcd.RED, ink)
+            val label = if (listening) "STOP" else if (thinking) "CALCOLO..." else "DETTA"
+            val size = min(23f, talk.height() * 0.48f)
             val textWidth = measure(label, size, letters)
-            val micWidth = size * 0.9f
-            val start = talk.centerX() - (textWidth + micWidth + 8f) / 2
-            microphone(start + micWidth / 2, talk.centerY(), size * 1.25f, Color.WHITE)
-            text(label, start + micWidth + 8f, talk.centerY() + size * 0.36f, size, letters, Color.WHITE)
+            val iconWidth = if (thinking) 0f else size * 0.9f
+            val start = talk.centerX() - (textWidth + iconWidth + 8f) / 2
+            if (listening) {
+                fill.color = ink
+                val half = size * 0.38f
+                canvas.drawRect(start, talk.centerY() - half, start + half * 2, talk.centerY() + half, fill)
+            } else if (!thinking) {
+                microphone(start + iconWidth / 2, talk.centerY(), size * 1.2f, ink)
+            }
+            text(label, start + iconWidth + 8f, talk.centerY() + size * 0.36f, size, letters, ink)
 
             for ((box, name) in listOf(diary to "DIARIO", refresh to "AGGIORNA")) {
                 key(box, Lcd.KEY, Lcd.CASE_TEXT)
@@ -141,8 +159,85 @@ class LcdRenderer(context: Context) {
             val middle = box.centerY()
             text("KCAL WATCH", box.centerX(), middle - 22f, 26f, letters, Lcd.INK, Paint.Align.CENTER)
             text("TOCCA QUI PER COLLEGARE", box.centerX(), middle + 12f, 15f, letters, Lcd.INK, Paint.Align.CENTER)
-            text("INTERVALS.ICU, STRAVA E CLAUDE", box.centerX(), middle + 32f, 15f, letters, Lcd.INK, Paint.Align.CENTER)
+            text("INTERVALS.ICU E STRAVA", box.centerX(), middle + 32f, 15f, letters, Lcd.INK, Paint.Align.CENTER)
         }
+
+        /** What it hears, and then what it made of it. The number that matters stays below. */
+        private fun drawVoice(box: RectF) {
+            val left = remainingHeight(box.height())
+            val area = RectF(box.left, box.top, box.right, box.bottom - left - 6f)
+            drawRemaining(RectF(box.left, box.bottom - left, box.right, box.bottom))
+            when (val voice = status.voice) {
+                is VoiceState.Listening -> {
+                    fill.color = Lcd.RED
+                    canvas.drawCircle(area.left + 7f, area.top + 10f, 6.5f, fill)
+                    voiceHead("TI ASCOLTO", "STOP PER FINIRE", area, 20f)
+                    if (voice.text.isBlank()) {
+                        val hint = "Parla pure, quanto vuoi: pasti, peso, sonno, RPE, come ti senti."
+                        speech(hint, area, Lcd.INK_SOFT)
+                    } else {
+                        speech(voice.text, area, Lcd.INK)
+                    }
+                }
+                is VoiceState.Thinking -> {
+                    voiceHead("CALCOLO E SALVO...", "", area, 0f)
+                    speech(voice.text, area, Lcd.INK_SOFT)
+                }
+                is VoiceState.Done -> drawReport(voice.report, area)
+                VoiceState.Idle -> Unit
+            }
+        }
+
+        private fun voiceHead(left: String, right: String, box: RectF, indent: Float) {
+            val width = text(right, box.right, box.top + 15f, 13f, letters, Lcd.INK_SOFT, Paint.Align.RIGHT)
+            val size = fitSize(left, 18f, box.width() - indent - width - 10f)
+            text(left, box.left + indent, box.top + 16f, size, letters, Lcd.INK)
+            rule(box.left, box.right, box.top + 24f)
+        }
+
+        /** The latest words count, so a long text loses its beginning. */
+        private fun speech(value: String, box: RectF, color: Int) {
+            val top = box.top + 32f
+            val pitch = 22f
+            val room = max(1, ((box.bottom - top) / pitch).toInt())
+            val lines = wrap(value, 17f, Int.MAX_VALUE) { box.width() }
+            lines.takeLast(room).forEachIndexed { i, part -> text(part, box.left, top + 16f + i * pitch, 17f, letters, color) }
+        }
+
+        private fun drawReport(report: Report, box: RectF) {
+            voiceHead(report.title, "", box, 0f)
+            var y = box.top + 28f
+            val macros = report.macros?.let { "CARBO ${grams(it.carbs)} · PROTEINE ${grams(it.protein)} · GRASSI ${grams(it.fat)} G" }
+            // Without anything else to show, the note is the message.
+            val noteSize = if (report.lines.isEmpty()) 16f else 13f
+            val notePitch = noteSize * 1.25f
+            val notes = if (report.note.isEmpty()) emptyList() else wrap(report.note, noteSize, if (report.lines.isEmpty()) 6 else 3) { box.width() }
+            val below = notes.size * notePitch + if (macros != null) 20f else 0f
+            val pitch = 21f
+            val room = max(1, ((box.bottom - y - below) / pitch).toInt())
+            val shown = if (report.lines.size <= room) report.lines else report.lines.take(max(0, room - 1))
+            for ((name, value) in shown) {
+                val width = if (value.isEmpty()) 0f else text(value.uppercase(), box.right, y + 15f, 15f, letters, Lcd.INK, Paint.Align.RIGHT) + 10f
+                text(ellipsize(name, 15f, box.width() - width), box.left, y + 15f, 15f, letters, Lcd.INK)
+                y += pitch
+            }
+            if (shown.size < report.lines.size) {
+                text("+${report.lines.size - shown.size} ALTRE VOCI", box.left, y + 14f, 13f, letters, Lcd.INK_SOFT)
+                y += pitch
+            }
+            if (macros != null) {
+                text(macros, box.left, y + 14f, fitSize(macros, 14f, box.width()), letters, Lcd.INK)
+                y += 20f
+            }
+            notes.forEachIndexed { i, part ->
+                val base = y + noteSize + i * notePitch
+                if (base <= box.bottom) text(part, box.left, base, noteSize, letters, Lcd.INK_SOFT)
+            }
+        }
+
+        private fun grams(value: Double) = value.roundToInt()
+
+        private fun remainingHeight(room: Float) = if (room >= ROOMY) 62f else if (room < LOW) 44f else 50f
 
         /**
          * From the top: date, table or diagram, hours and calories, balance, what is left to eat.
@@ -150,12 +245,12 @@ class LcdRenderer(context: Context) {
          */
         private fun drawDay(box: RectF) {
             val room = box.height()
-            val roomy = room >= 370f
-            val low = room < 270f
+            val roomy = room >= ROOMY
+            val low = room < LOW
             val head = 22f
             val grid = if (roomy) 112f else if (low) 78f else 92f
-            val balance = if (roomy) 74f else 42f
-            val left = if (roomy) 62f else if (low) 44f else 50f
+            val balance = if (roomy) 90f else 42f
+            val left = remainingHeight(room)
             val panel = (room - head - grid - balance - left).coerceAtLeast(0f)
 
             var y = box.top
@@ -392,6 +487,10 @@ class LcdRenderer(context: Context) {
                 text(ellipsize(base1, 11.5f, middle - box.left - 8f), box.left, small, 11.5f, letters, Lcd.INK_SOFT)
                 val eaten = "IN ATTIVITÀ ${view.eatenActivityKcal} · GIORNO ${view.eatenDayKcal}"
                 text(eaten, middle + 4f, small, fitSize(eaten, 11.5f, box.right - middle - 4f), letters, Lcd.INK_SOFT)
+                val macros = view.eatenMacros?.run {
+                    "CARBO ${grams(carbs)} · PROTEINE ${grams(protein)} · GRASSI ${grams(fat)} G" + if (view.macrosPartial) " (PARZ.)" else ""
+                } ?: "MACRO SCONOSCIUTI"
+                text(macros, box.left, small + 16f, fitSize(macros, 13f, box.width()), letters, Lcd.INK)
             }
             val barTop = box.bottom - if (roomy) 15f else 13f
             gauge(RectF(box.left, barTop, box.right, barTop + if (roomy) 9f else 7f))
@@ -561,6 +660,10 @@ class LcdRenderer(context: Context) {
         const val TALK_SHARE = 0.5f
         const val SIDE_SHARE = 0.25f
 
+        /** Heights of the display from which it shows all, and below which it shows the least. */
+        private const val ROOMY = 370f
+        private const val LOW = 270f
+
         private const val ROW_FULL = 37f
         private const val ROW_SHORT = 24f
         private const val BAR_PITCH = 5.6f
@@ -574,18 +677,5 @@ class LcdRenderer(context: Context) {
 
         internal fun shortDate(date: LocalDate): String =
             date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ITALIAN).uppercase() + " " + date.dayOfMonth
-
-        internal fun sportName(sport: String): String = when {
-            sport == "VirtualRide" -> "RULLI"
-            sport.endsWith("Ride") -> "BICI"
-            sport.endsWith("Run") -> "CORSA"
-            sport.endsWith("Swim") -> "NUOTO"
-            sport == "WeightTraining" || sport == "Workout" || sport == "Crossfit" -> "PALESTRA"
-            sport == "Walk" -> "CAMMINATA"
-            sport == "Hike" -> "ESCURSIONE"
-            sport.endsWith("Ski") -> "SCI"
-            sport == "Yoga" || sport == "Pilates" -> sport.uppercase()
-            else -> "ALTRO"
-        }
     }
 }
